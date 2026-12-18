@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Download, Loader2, Plug, PlugZap, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { Download, Loader2, Plug, PlugZap, RefreshCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { createBackup, parseBackup } from "../domain/validation";
 import type { AppState, Language, Settings, ThemePreference } from "../domain/types";
 import { notificationsSupported } from "../feedback/notifications";
@@ -13,6 +13,7 @@ interface Props {
   onImport: (state: AppState) => void;
   onReset: () => void;
   onClose: () => void;
+  onPreviewReward?: (origin: { x: number; y: number }) => void;
   sync: SyncApi;
   llm: LlmApi;
 }
@@ -47,7 +48,7 @@ function Toggle({
   );
 }
 
-export function SettingsSheet({ state, onPatch, onImport, onReset, onClose, sync, llm }: Props) {
+export function SettingsSheet({ state, onPatch, onImport, onReset, onClose, onPreviewReward, sync, llm }: Props) {
   const t = useT();
   const themeOptions: { value: ThemePreference; label: string }[] = [
     { value: "system", label: t("settings.themeSystem") },
@@ -177,6 +178,14 @@ export function SettingsSheet({ state, onPatch, onImport, onReset, onClose, sync
             <p className="mt-2 ap-t-xs leading-5 text-[var(--text-faint)]">
               {t("settings.themeNoteLong")}
             </p>
+            <div className="mt-2 border-t border-[var(--line)] pt-1">
+              <Toggle
+                label={t("header.pin")}
+                hint={t("header.pinTitle")}
+                checked={state.settings.panelPinned}
+                onChange={(panelPinned) => onPatch({ panelPinned })}
+              />
+            </div>
           </section>
 
           {/* ------------------------------- 语言 -------------------------------- */}
@@ -412,6 +421,26 @@ export function SettingsSheet({ state, onPatch, onImport, onReset, onClose, sync
               checked={state.settings.reduceMotion}
               onChange={(value) => onPatch({ reduceMotion: value })}
             />
+            {onPreviewReward ? (
+              <div className="mt-2 flex items-center justify-between gap-3 border-t border-[var(--line)] pt-3">
+                <span className="ap-t-xs leading-5 text-[var(--text-faint)]">{t("reward.previewHint")}</span>
+                <button
+                  type="button"
+                  className="ap-btn shrink-0"
+                  data-variant="primary"
+                  style={{ padding: "5px 11px", fontSize: "var(--fs-xs)" }}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    onPreviewReward({
+                      x: (rect.left + rect.width / 2) / window.innerWidth,
+                      y: (rect.top + rect.height / 2) / window.innerHeight,
+                    });
+                  }}
+                >
+                  <Sparkles size={12} /> {t("reward.previewBtn")}
+                </button>
+              </div>
+            ) : null}
           </section>
 
           {/* ------------------------------- 专注 -------------------------------- */}

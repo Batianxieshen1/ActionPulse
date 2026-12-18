@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { breakdownWithFallback } from "./domain/aiBreakdown";
 import { streakDays } from "./domain/streak";
 import type { AppState, DailyHabit, Quadrant, Settings, Task } from "./domain/types";
-import { playChime, playTimerEnd } from "./feedback/chime";
-import { celebrateSmall } from "./feedback/confetti";
+import { playChime, playTimerEnd, playVictoryFanfare } from "./feedback/chime";
+import { celebrateFocusVictory, celebrateSmall } from "./feedback/confetti";
 import { vibrate } from "./feedback/haptics";
 import { useActionPulse } from "./hooks/useActionPulse";
 import { useLlmConfig } from "./hooks/useLlmConfig";
@@ -20,6 +20,7 @@ import { isDoneToday } from "./domain/habits";
 import { requestAiSteps } from "./sync/ai";
 import type { SyncConfig } from "./sync/session";
 import { buildDebrief } from "./domain/debrief";
+import { CommandPalette } from "./ui/CommandPalette";
 import { CompletedSection } from "./ui/CompletedSection";
 import { DebriefSheet } from "./ui/DebriefSheet";
 import { DormantSection } from "./ui/DormantSection";
@@ -32,6 +33,7 @@ import { IdleStage } from "./ui/IdleStage";
 import { MiniStage } from "./ui/MiniStage";
 import { QuadrantBoard } from "./ui/QuadrantBoard";
 import { QuickAdd } from "./ui/QuickAdd";
+import { RewardBurstLayer } from "./ui/RewardBurstLayer";
 import { SettingsSheet } from "./ui/SettingsSheet";
 import { TaskList } from "./ui/TaskList";
 import { ToastStack } from "./ui/ToastStack";
@@ -51,6 +53,10 @@ export default function App() {
     today,
     dispatch,
     beat,
+    bursts,
+    pushBurst,
+    screenFlash,
+    triggerFlash,
     toasts,
     dismissToast,
     pushToast,
@@ -78,6 +84,7 @@ export default function App() {
   const [focusIntent, setFocusIntent] = useState<FocusIntent | null>(null);
   const [breakingDownId, setBreakingDownId] = useState<string | null>(null);
   const [debriefOpen, setDebriefOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [clearBannerDismissed, setClearBannerDismissed] = useState(false);
 
   // PWA：安装时机（Chromium 满足条件才会触发）与 SW 更新感知
@@ -85,7 +92,7 @@ export default function App() {
   const swUpdate = useSwUpdate();
 
   // 主题：只负责运行期切换与系统主题变化；首屏由 index.html 的内联脚本兜住（避免 FOUC）
-  useTheme(state.settings.theme);
+  const resolvedTheme = useTheme(state.settings.theme);
 
   // 界面语言：模块级状态，驱动所有 useT 组件与 tr() 调用（语录、hook toast）
   useEffect(() => {
@@ -144,6 +151,7 @@ export default function App() {
   const activeHabitsOfApp = useMemo(() => activeHabitList(state), [state]);
   const archivedHabits = useMemo(() => archivedHabitList(state), [state]);
   const streak = useMemo(() => streakDays(state.stats.completionDates, today), [state.stats.completionDates, today]);
+  const todayFocusMinutes = debriefStats.focusMinutes;
 
   const patchSettings = useCallback(
     (patch: Partial<Settings>) => dispatch({ type: "settings/patch", patch }),
@@ -164,7 +172,7 @@ export default function App() {
   }, []);
 
   /** 主题切换走 View Transition 圆形扩散；其余设置原样。
-   *  reduce-motion 或不支持的浏览器（Firefox 旧版）直接生效，无动画无害。 */
+   *  仅在切主题时挂 data-vt="theme"，避免任务重排/打勾误触发圆形遮罩。 */
   const patchSettingsFx = useCallback(
     (patch: Partial<Settings>) => {
       if (patch.theme === undefined || reduceMotion || typeof document.startViewTransition !== "function") {
@@ -174,8 +182,12 @@ export default function App() {
       const { x, y } = lastPointerRef.current;
       document.documentElement.style.setProperty("--vt-x", `${(x * 100).toFixed(1)}%`);
       document.documentElement.style.setProperty("--vt-y", `${(y * 100).toFixed(1)}%`);
-      document.startViewTransition(() => {
+      document.documentElement.setAttribute("data-vt", "theme");
+      const transition = document.startViewTransition(() => {
         flushSync(() => patchSettings(patch));
+      });
+      transition.finished.finally(() => {
+        document.documentElement.removeAttribute("data-vt");
       });
     },
     [patchSettings, reduceMotion],
@@ -206,7 +218,15 @@ export default function App() {
     [withViewTransition, updateTask],
   );
   const toggleTaskFx = useCallback(
-    (task: Task, origin?: { x: number; y: number }) => withViewTransition(() => toggleTask(task, origin)),
+    (task: Task, origin?: { x: number; y: number }) => {
+      // 勾选完成直出 0ms 实时 GPU 动效（冲击波、高光扫掠、指尖飘字），避免 VT 静态快照冻结前 250ms；
+      // 仅在“撤销完成”让任务重回排序列表时走 View Transition 平滑滑入。
+      if (!task.done) {
+        toggleTask(task, origin);
+        return;
+      }
+      withViewTransition(() => toggleTask(task, origin));
+    },
     [withViewTransition, toggleTask],
   );
   const removeTaskFx = useCallback(
@@ -224,11 +244,22 @@ export default function App() {
     [dispatch],
   );
 
-  const handleTimerFinish = useCallback(() => {
-    if (state.settings.soundEnabled) playTimerEnd(state.settings.soundVolume);
-    if (state.settings.vibrationEnabled) vibrate("warn");
-    pushToast(tr("toast.pomodoroEnd"), "hot");
-  }, [state.settings, pushToast]);
+  const handleTimerFinish = useCallback(
+    ({ minutes, kickstart }: { minutes: number; kickstart: boolean }) => {
+      if (state.settings.soundEnabled) playTimerEnd(state.settings.soundVolume);
+      if (state.settings.vibrationEnabled) vibrate("combo");
+      if (state.settings.confettiEnabled && !reduceMotion) void celebrateFocusVictory();
+      pushBurst(
+        kickstart ? `⚡ +${minutes}m` : `🎯 +${minutes}m`,
+        { x: 0.5, y: 0.34 },
+        kickstart ? "combo" : "victory",
+        kickstart ? tr("reward.kickstartStamp") : tr("reward.focusStamp"),
+      );
+      triggerFlash(kickstart ? "combo" : "victory");
+      pushToast(tr("toast.pomodoroEnd"), "hot");
+    },
+    [state.settings, reduceMotion, pushBurst, triggerFlash, pushToast],
+  );
 
   const focusHabit = useCallback((habit: DailyHabit) => {
     if (habit.archived || isDoneToday(habit, today)) return;
@@ -269,9 +300,22 @@ export default function App() {
       if (state.settings.soundEnabled) playChime(state.settings.soundVolume, 1);
       if (state.settings.vibrationEnabled) vibrate("complete");
       if (state.settings.confettiEnabled && !reduceMotion) void celebrateSmall(origin);
+      pushBurst("+1 ⚡", origin, "pulse", tr("reward.firstSpark"));
       pushToast(tr("toast.demoFeedback"), "hot");
     },
-    [state.settings, reduceMotion, pushToast],
+    [state.settings, reduceMotion, pushBurst, pushToast],
+  );
+
+  /** 设置页特效试玩：完整演示凯旋和弦、双侧礼花炮与浮起奖励徽章。 */
+  const previewReward = useCallback(
+    (origin: { x: number; y: number }) => {
+      if (state.settings.soundEnabled) playVictoryFanfare(state.settings.soundVolume);
+      if (state.settings.vibrationEnabled) vibrate("combo");
+      if (state.settings.confettiEnabled && !reduceMotion) void celebrateFocusVictory();
+      pushBurst(`🏆 ${tr("reward.allClear")}`, origin, "victory", tr("reward.focusStamp"));
+      triggerFlash("victory");
+    },
+    [state.settings, reduceMotion, pushBurst, triggerFlash],
   );
 
   const focusedHabit =
@@ -284,9 +328,15 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        setPaletteOpen(false);
         setSettingsOpen(false);
         setFocusIntent(null);
         setDebriefOpen(false);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((value) => !value);
         return;
       }
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -301,7 +351,7 @@ export default function App() {
       } else if (key === "n") {
         event.preventDefault();
         setPanelOpen(true);
-        const input = document.querySelector<HTMLInputElement>("input[aria-label='新任务标题']");
+        const input = document.querySelector<HTMLInputElement>("input[data-ap-quick-input='true']");
         input?.focus();
       }
     };
@@ -338,30 +388,28 @@ export default function App() {
             else setSettingsOpen(true);
           }}
           view={view}
-          mode={state.settings.priorityMode}
-          pinned={pinned}
-          canPin={isDesktop}
+          canHide={isDesktop}
+          resolvedTheme={resolvedTheme}
           onViewChange={setView}
-          onModeChange={(mode) => patchSettings({ priorityMode: mode })}
-          onTogglePin={() => patchSettings({ panelPinned: !pinned })}
           onHide={() => setPanelOpen(false)}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onToggleTheme={() => patchSettingsFx({ theme: resolvedTheme === "dark" ? "light" : "dark" })}
           onOpenSettings={() => setSettingsOpen(true)}
-          onEnterFocus={enterFocus}
-          onRollDice={rollDice}
-          canRollDice={ordered.length > 0}
-          hasFocus={currentFocus !== null}
         />
 
-        <div className="shrink-0 space-y-3 border-b border-[var(--line)] px-4 py-3">
-          <EnergyBar
-            done={energySnapshot.done}
-            total={energySnapshot.total}
-            percent={energySnapshot.percent}
-            combo={state.stats.combo}
-            streak={streak}
-            onOpenDebrief={() => setDebriefOpen(true)}
-          />
+        <div className="shrink-0 border-b border-[var(--line)] px-4 py-2">
           <HabitBar
+            leading={
+              <EnergyBar
+                done={energySnapshot.done}
+                total={energySnapshot.total}
+                percent={energySnapshot.percent}
+                combo={state.stats.combo}
+                streak={streak}
+                beat={beat}
+                onOpenDebrief={() => setDebriefOpen(true)}
+              />
+            }
             habits={activeHabitsOfApp}
             archived={archivedHabits}
             today={today}
@@ -378,8 +426,8 @@ export default function App() {
           <MiniStage focus={currentFocus} today={today} percent={energySnapshot.percent} onEnterFocus={enterFocus} />
         ) : null}
 
-        <div className="ap-scroll flex-1 space-y-3 px-4 pt-3 pb-8">
-          <QuickAdd onAdd={addTask} />
+        <div className="ap-scroll flex flex-1 flex-col gap-3 px-4 pt-3 pb-5">
+          <QuickAdd today={today} onAdd={addTask} />
 
           {/* 清空时只给一条非阻塞提示，绝不自动弹全屏弹层 */}
           {allClear && !clearBannerDismissed ? (
@@ -451,11 +499,13 @@ export default function App() {
             </div>
           ) : null}
 
-          {view === "board" || manual ? (
+          {view === "board" ? (
             <QuadrantBoard
               buckets={buckets}
               today={today}
+              mode={isDesktop ? "inbox" : "full"}
               onToggle={toggleTaskFx}
+              onFocusTask={(taskId) => setFocusIntent({ kind: "task", pinnedTaskId: taskId })}
               onToggleSubtask={toggleSubtask}
               onSetSubtasks={setSubtasks}
               onBreakdown={handleBreakdown}
@@ -468,10 +518,14 @@ export default function App() {
             <TaskList
               tasks={ordered}
               today={today}
-              manual={false}
+              manual={manual}
+              onModeChange={(mode) => patchSettings({ priorityMode: mode })}
+              showDice={!isDesktop}
+              onRollDice={rollDice}
               showDemo={state.stats.totalCompleted < 3}
               onDemoToggle={demoCelebrate}
               onToggle={toggleTaskFx}
+              onFocusTask={(taskId) => setFocusIntent({ kind: "task", pinnedTaskId: taskId })}
               onToggleSubtask={toggleSubtask}
               onSetSubtasks={setSubtasks}
               onBreakdown={handleBreakdown}
@@ -497,32 +551,56 @@ export default function App() {
             onRemove={removeTask}
           />
 
-          <p className="pt-2 text-center ap-t-2xs leading-5 text-[var(--text-faint)]">
-            {t("app.footerShortcuts")}
-            <br />
-            {sync.config ? t("app.footerSynced") : t("app.footerLocal")}
-          </p>
+          <footer className="mt-auto border-t border-[var(--line)] pt-3 text-center ap-t-2xs leading-5 text-[var(--text-faint)]">
+            <div className="hidden flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:flex">
+              <span><kbd className="ap-kbd">Ctrl+K</kbd> {t("palette.actions")}</span>
+              <span><kbd className="ap-kbd">Alt+N</kbd> {t("common.addTask")}</span>
+              <span><kbd className="ap-kbd">Alt+F</kbd> {t("focus.title")}</span>
+            </div>
+            <p className="mt-1 opacity-80">{sync.config ? t("app.footerSynced") : t("app.footerLocal")}</p>
+          </footer>
         </div>
       </aside>
 
       {isDesktop ? (
-        <main className="ap-stage">
-          <IdleStage
-            focus={currentFocus}
-            upcoming={upcoming}
-            tasks={state.tasks}
-            today={today}
-            beat={beat}
-            energy={energySnapshot}
-            streak={streak}
-            combo={state.stats.combo}
-            totalCompleted={state.stats.totalCompleted}
-            habits={state.habits}
-            reduceMotion={reduceMotion}
-            onEnterFocus={enterFocus}
-            onFocusTask={(taskId) => setFocusIntent({ kind: "task", pinnedTaskId: taskId })}
-            onToggle={toggleTaskFx}
-          />
+        <main className="ap-stage" data-mode={view === "board" ? "board" : "idle"}>
+          {view === "board" ? (
+            <QuadrantBoard
+              buckets={buckets}
+              today={today}
+              mode="stage"
+              onToggle={toggleTaskFx}
+              onFocusTask={(taskId) => setFocusIntent({ kind: "task", pinnedTaskId: taskId })}
+              onToggleSubtask={toggleSubtask}
+              onSetSubtasks={setSubtasks}
+              onBreakdown={handleBreakdown}
+              breakingDownId={breakingDownId}
+              onUpdate={updateTaskFx}
+              onRemove={removeTaskFx}
+              onSetQuadrant={setQuadrant}
+            />
+          ) : (
+            <IdleStage
+              focus={currentFocus}
+              upcoming={upcoming}
+              tasks={state.tasks}
+              today={today}
+              beat={beat}
+              energy={energySnapshot}
+              streak={streak}
+              combo={state.stats.combo}
+              lastCompletionAt={state.stats.lastCompletionAt}
+              totalCompleted={state.stats.totalCompleted}
+              todayFocusMinutes={todayFocusMinutes}
+              habits={state.habits}
+              reduceMotion={reduceMotion}
+              onEnterFocus={enterFocus}
+              onRollDice={rollDice}
+              onOpenDebrief={() => setDebriefOpen(true)}
+              onFocusTask={(taskId) => setFocusIntent({ kind: "task", pinnedTaskId: taskId })}
+              onToggle={toggleTaskFx}
+            />
+          )}
         </main>
       ) : null}
 
@@ -534,10 +612,12 @@ export default function App() {
           tasks={ordered}
           today={today}
           pomodoroMinutes={state.settings.pomodoroMinutes}
+          todayFocusMinutes={todayFocusMinutes}
           notificationsEnabled={state.settings.notificationsEnabled}
           pinnedId={focusIntent.pinnedTaskId}
           onToggle={toggleTaskFx}
           onToggleSubtask={toggleSubtask}
+          onSetSubtasks={setSubtasks}
           onBreakdown={handleBreakdown}
           breakingDown={breakingDownId !== null}
           onExit={exitFocus}
@@ -551,6 +631,7 @@ export default function App() {
           todayDone={focusedHabit ? isDoneToday(focusedHabit, today) : false}
           today={today}
           pomodoroMinutes={state.settings.pomodoroMinutes}
+          todayFocusMinutes={todayFocusMinutes}
           notificationsEnabled={state.settings.notificationsEnabled}
           onCompleteHabit={(id) => {
             const habit = state.habits.find((item) => item.id === id);
@@ -562,7 +643,33 @@ export default function App() {
         />
       ) : null}
 
-      {debriefOpen ? <DebriefSheet stats={debriefStats} onClose={() => setDebriefOpen(false)} /> : null}
+      {debriefOpen ? (
+        <DebriefSheet
+          stats={debriefStats}
+          energyPercent={energySnapshot.percent}
+          allClear={allClear}
+          onClose={() => setDebriefOpen(false)}
+        />
+      ) : null}
+
+      {paletteOpen ? (
+        <CommandPalette
+          tasks={ordered}
+          today={today}
+          view={view}
+          resolvedTheme={resolvedTheme}
+          onClose={() => setPaletteOpen(false)}
+          onFocusTask={(taskId) => setFocusIntent({ kind: "task", pinnedTaskId: taskId })}
+          onToggleTask={toggleTaskFx}
+          onEnterFocus={enterFocus}
+          onRollDice={rollDice}
+          onViewChange={setView}
+          onToggleTheme={() => patchSettingsFx({ theme: resolvedTheme === "dark" ? "light" : "dark" })}
+          onOpenDebrief={() => setDebriefOpen(true)}
+          onPreviewReward={previewReward}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      ) : null}
 
       {settingsOpen ? (
         <SettingsSheet
@@ -571,11 +678,16 @@ export default function App() {
           onImport={(next) => dispatch({ type: "state/import", state: next })}
           onReset={() => dispatch({ type: "state/reset" })}
           onClose={() => setSettingsOpen(false)}
+          onPreviewReward={previewReward}
           sync={sync}
           llm={llm}
         />
       ) : null}
 
+      {screenFlash && !reduceMotion ? (
+        <div key={screenFlash.id} className="ap-screen-flash" data-tone={screenFlash.tone} aria-hidden="true" />
+      ) : null}
+      <RewardBurstLayer bursts={bursts} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );

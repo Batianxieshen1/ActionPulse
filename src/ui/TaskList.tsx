@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import type { Task } from "../domain/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Dices, Hand, Wand2 } from "lucide-react";
+import { mergeLingeringOrder, resolveActiveTag, type LingeringEntry } from "../domain/listView";
+import type { PriorityMode, Task } from "../domain/types";
 import { urgencyScore } from "../domain/urgency";
 import { collectTags, filterByTag } from "../store/taskStore";
 import { useT } from "../i18n";
@@ -10,12 +12,17 @@ interface Props {
   tasks: Task[];
   today: string;
   manual: boolean;
+  onModeChange: (mode: PriorityMode) => void;
+  /** 窄屏无右侧台面时，在清单工具行保留盲盒入口。 */
+  showDice?: boolean;
+  onRollDice?: () => void;
   /** 新用户空态演示卡：累计完成不足 3 时为 true。 */
   showDemo: boolean;
   /** 示例卡打勾的正反馈由上层接线（礼花/音效），本组件不碰 feedback。 */
   onDemoToggle: (origin: { x: number; y: number }) => void;
   onToggle: (task: Task, origin?: { x: number; y: number }) => void;
-  onToggleSubtask: (task: Task, subId: string) => void;
+  onFocusTask?: (taskId: string) => void;
+  onToggleSubtask: (task: Task, subId: string, origin?: { x: number; y: number }) => void;
   onSetSubtasks: (task: Task, titles: string[]) => void;
   onBreakdown: (task: Task) => void;
   breakingDownId: string | null;
@@ -31,9 +38,13 @@ export function TaskList({
   tasks,
   today,
   manual,
+  onModeChange,
+  showDice = false,
+  onRollDice,
   showDemo,
   onDemoToggle,
   onToggle,
+  onFocusTask,
   onToggleSubtask,
   onSetSubtasks,
   onBreakdown,
@@ -45,36 +56,46 @@ export function TaskList({
   const t = useT();
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
-  const [lingering, setLingering] = useState<Task[]>([]);
+  const [lingering, setLingering] = useState<LingeringEntry[]>([]);
   const [demoDone, setDemoDone] = useState(false);
   const [filterTag, setFilterTag] = useState<string | null>(null);
   const timers = useRef(new Map<string, number>());
 
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) window.clearTimeout(timer);
+      timers.current.clear();
+    },
+    [],
+  );
+
   const allTags = useMemo(() => collectTags(tasks), [tasks]);
-  const visible = useMemo(() => filterByTag(tasks, filterTag), [tasks, filterTag]);
+  const activeTag = useMemo(() => resolveActiveTag(allTags, filterTag), [allTags, filterTag]);
+  const visible = useMemo(() => filterByTag(tasks, activeTag), [tasks, activeTag]);
 
   const handleToggle = useCallback(
     (task: Task, origin?: { x: number; y: number }) => {
       if (!task.done) {
-        setLingering((current) => [...current.filter((entry) => entry.id !== task.id), task]);
+        const origIndex = visible.findIndex((entry) => entry.id === task.id);
+        const index = origIndex >= 0 ? origIndex : visible.length;
+        const prevTimer = timers.current.get(task.id);
+        if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+        setLingering((current) => [
+          ...current.filter((entry) => entry.task.id !== task.id),
+          { task: { ...task, done: true }, index },
+        ]);
         const timer = window.setTimeout(() => {
-          setLingering((current) => current.filter((entry) => entry.id !== task.id));
+          setLingering((current) => current.filter((entry) => entry.task.id !== task.id));
           timers.current.delete(task.id);
         }, LINGER_MS);
         timers.current.set(task.id, timer);
       }
       onToggle(task, origin);
     },
-    [onToggle],
+    [onToggle, visible],
   );
 
-  const rendered = useMemo(() => {
-    const liveIds = new Set(visible.map((task) => task.id));
-    const extra = lingering.filter((task) => !liveIds.has(task.id));
-    if (extra.length === 0) return visible.map((task) => ({ task, leaving: false }));
-    const merged = [...visible.map((task) => ({ task, leaving: false })), ...extra.map((task) => ({ task, leaving: true }))];
-    return merged.sort((a, b) => a.task.manualRank - b.task.manualRank);
-  }, [visible, lingering]);
+  const rendered = useMemo(() => mergeLingeringOrder(visible, lingering), [visible, lingering]);
 
   if (tasks.length === 0 && lingering.length === 0) {
     // 面板空态刻意压成单行弱提示：完整叙事（能量环、语录、指引）在右侧台面，同屏不重复。
@@ -113,35 +134,68 @@ export function TaskList({
 
   return (
     <div className="space-y-2">
-      {allTags.length > 0 ? (
-        <div
-          className="flex flex-wrap items-center gap-1.5 px-2"
-          role="group"
-          aria-label={t("list.tagFilter")}
-        >
-          <button
-            type="button"
-            className="ap-chip"
-            data-tone={filterTag === null ? "today" : undefined}
-            aria-pressed={filterTag === null}
-            onClick={() => setFilterTag(null)}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
+        {allTags.length > 0 ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={t("list.tagFilter")}
           >
-            {t("list.tagAll")}
-          </button>
-          {allTags.map((tag) => (
             <button
-              key={tag}
               type="button"
               className="ap-chip"
-              data-tone={filterTag === tag ? "today" : undefined}
-              aria-pressed={filterTag === tag}
-              onClick={() => setFilterTag((current) => (current === tag ? null : tag))}
+              data-tone={activeTag === null ? "today" : undefined}
+              aria-pressed={activeTag === null}
+              onClick={() => setFilterTag(null)}
             >
-              #{tag}
+              {t("list.tagAll")}
             </button>
-          ))}
+            {allTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className="ap-chip"
+                data-tone={activeTag === tag ? "today" : undefined}
+                aria-pressed={activeTag === tag}
+                onClick={() => setFilterTag((current) => (current === tag ? null : tag))}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="ap-label px-1">
+            {t("header.list")} · {tasks.length}
+          </span>
+        )}
+
+        <div className="ml-auto flex items-center gap-1">
+          {showDice && onRollDice && tasks.length >= 2 ? (
+            <button
+              type="button"
+              className="ap-btn ap-btn--sm"
+              data-variant="ghost"
+              aria-label={t("header.dice")}
+              title={t("header.diceTitle")}
+              onClick={onRollDice}
+            >
+              <Dices size={12} />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ap-btn ap-btn--sm"
+            data-variant="ghost"
+            data-active={manual ? "true" : undefined}
+            aria-pressed={manual}
+            title={manual ? t("header.manualTitle") : t("header.autoTitle")}
+            onClick={() => onModeChange(manual ? "auto" : "manual")}
+          >
+            {manual ? <Hand size={11} /> : <Wand2 size={11} />}
+            {manual ? t("header.manual") : t("header.auto")}
+          </button>
         </div>
-      ) : null}
+      </div>
       {rendered.length === 0 && tasks.length > 0 ? (
         <p className="px-2 py-1 text-center ap-t-xs leading-5 text-[var(--text-faint)]">
           {t("list.tagEmpty")}
@@ -158,7 +212,8 @@ export function TaskList({
             today={today}
             manual={manual}
             dragging={draggingId === task.id}
-            onToggle={handleToggle}
+            onToggle={leaving ? () => undefined : handleToggle}
+            onFocus={onFocusTask && !leaving ? (entry) => onFocusTask(entry.id) : undefined}
             onToggleSubtask={onToggleSubtask}
             onSetSubtasks={onSetSubtasks}
             onBreakdown={onBreakdown}

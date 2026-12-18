@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, GripVertical, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, GripVertical, Pencil, Target, Trash2 } from "lucide-react";
 import { daysBetween } from "../domain/dates";
 import type { Importance, Quadrant, Task } from "../domain/types";
 import { tr, useT } from "../i18n";
@@ -39,9 +39,12 @@ export interface TaskCardProps {
   total: number;
   today: string;
   manual: boolean;
+  /** 已在四象限对应格子里时隐藏重复的象限标签。 */
+  hideQuadrantChip?: boolean;
   dragging: boolean;
   onToggle: (task: Task, origin?: { x: number; y: number }) => void;
-  onToggleSubtask: (task: Task, subId: string) => void;
+  onFocus?: (task: Task) => void;
+  onToggleSubtask: (task: Task, subId: string, origin?: { x: number; y: number }) => void;
   onSetSubtasks: (task: Task, titles: string[]) => void;
   onBreakdown: (task: Task) => void;
   breakingDown: boolean;
@@ -62,8 +65,10 @@ export function TaskCard({
   total,
   today,
   manual,
+  hideQuadrantChip = false,
   dragging,
   onToggle,
+  onFocus,
   onToggleSubtask,
   onSetSubtasks,
   onBreakdown,
@@ -77,11 +82,6 @@ export function TaskCard({
   onDropCard,
 }: TaskCardProps) {
   const t = useT();
-  const importanceLabel: Record<Importance, string> = {
-    high: t("card.impHigh"),
-    medium: t("card.impMed"),
-    low: t("card.impLow"),
-  };
   const quadrantLabel: Record<Quadrant, string> = {
     q1: t("quad.q1"),
     q2: t("quad.q2"),
@@ -142,7 +142,7 @@ export function TaskCard({
 
   return (
     <article
-      className="ap-card ap-reveal px-3 py-2.5"
+      className="ap-card ap-reveal group px-3 py-2.5"
       data-rank={rank === 0 && !manual ? 0 : undefined}
       data-dragging={dragging ? "true" : undefined}
       data-removing={pendingRemove ? "true" : undefined}
@@ -222,9 +222,12 @@ export function TaskCard({
             ) : (
               <button
                 type="button"
-                className="ap-card__title flex-1 cursor-text text-left ap-t-base leading-6 font-medium"
-                title={t("card.editTitle")}
-                onClick={() => {
+                className="ap-card__title flex-1 cursor-pointer text-left ap-t-base leading-6 font-medium"
+                aria-expanded={open}
+                title={open ? t("card.collapse") : t("card.expand")}
+                onClick={() => setOpen((value) => !value)}
+                onDoubleClick={(event) => {
+                  event.stopPropagation();
                   setTitleDraft(task.title);
                   setEditing(true);
                 }}
@@ -234,6 +237,35 @@ export function TaskCard({
             )}
 
             {score !== null ? <UrgencyBadge score={score} /> : null}
+
+            {!open && !editing && onFocus ? (
+              <button
+                type="button"
+                className="ap-icon-btn opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                style={{ width: 26, height: 26 }}
+                aria-label={t("card.focusNow")}
+                title={t("card.focusNow")}
+                onClick={() => onFocus(task)}
+              >
+                <Target size={12} />
+              </button>
+            ) : null}
+
+            {open && !editing ? (
+              <button
+                type="button"
+                className="ap-icon-btn"
+                style={{ width: 26, height: 26 }}
+                aria-label={t("card.editTitle")}
+                title={t("card.editTitle")}
+                onClick={() => {
+                  setTitleDraft(task.title);
+                  setEditing(true);
+                }}
+              >
+                <Pencil size={12} />
+              </button>
+            ) : null}
 
             <button
               type="button"
@@ -247,22 +279,24 @@ export function TaskCard({
             </button>
           </div>
 
-          {(due || estimate || subTotal > 0 || manual || (task.tags?.length ?? 0) > 0) && !open ? (
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {(due || estimate || subTotal > 0 || (manual && !hideQuadrantChip && task.quadrant) || (task.tags?.length ?? 0) > 0) && !open ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {due ? <span className="ap-chip" data-tone={due.tone}>{due.text}</span> : null}
               {estimate ? (
-                <span className="ap-chip">
+                <span className="ap-meta-item ap-mono">
                   {estimate}
                 </span>
               ) : null}
               {subTotal > 0 ? (
-                <span className="ap-chip" data-tone={subDone === subTotal ? "today" : undefined}>
+                <span className="ap-meta-item" data-tone={subDone === subTotal ? "today" : undefined}>
                   {t("card.microsteps", { done: subDone, total: subTotal })}
                 </span>
               ) : null}
-              {manual && task.quadrant ? <span className="ap-chip">{quadrantLabel[task.quadrant]}</span> : null}
+              {manual && !hideQuadrantChip && task.quadrant ? (
+                <span className="ap-meta-item">{quadrantLabel[task.quadrant]}</span>
+              ) : null}
               {(task.tags ?? []).map((tag) => (
-                <span key={tag} className="ap-chip">
+                <span key={tag} className="ap-meta-tag">
                   #{tag}
                 </span>
               ))}
@@ -275,13 +309,14 @@ export function TaskCard({
 
               <MicroStepList
                 task={task}
-                onToggleSubtask={(subId) => onToggleSubtask(task, subId)}
+                onToggleSubtask={(subId, origin) => onToggleSubtask(task, subId, origin)}
                 onSetSubtasks={(titles) => onSetSubtasks(task, titles)}
                 onBreakdown={() => onBreakdown(task)}
+                onHarvestTask={(origin) => onToggle(task, origin)}
                 breakingDown={breakingDown}
               />
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.45fr)_minmax(0,0.9fr)] gap-2">
                 <label className="space-y-1">
                   <span className="ap-label block">{t("card.impLabel")}</span>
                   <select
@@ -289,9 +324,9 @@ export function TaskCard({
                     value={task.importance}
                     onChange={(event) => onUpdate(task.id, { importance: event.target.value as Importance })}
                   >
-                    <option value="high">{t("card.impHigh")}（{importanceLabel.high}）</option>
-                    <option value="medium">{t("card.impMed")}（{importanceLabel.medium}）</option>
-                    <option value="low">{t("card.impLow")}（{importanceLabel.low}）</option>
+                    <option value="high">{t("quick.impHigh")}</option>
+                    <option value="medium">{t("quick.impMed")}</option>
+                    <option value="low">{t("quick.impLow")}</option>
                   </select>
                 </label>
 

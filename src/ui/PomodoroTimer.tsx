@@ -10,19 +10,36 @@ interface Props {
   disabled?: boolean;
 }
 
-function format(ms: number): string {
+export function formatTimerMs(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-/** 纯展示的番茄钟环（PRD §4 模块2）。 */
-export function PomodoroRing({ timer, label, size = 148, disabled = false }: Props) {
+const TICK_COUNT = 60;
+
+/** 精密表盘番茄钟环（60 刻度 + 光点游标 + 呼吸光晕）。 */
+export function PomodoroRing({ timer, label, size = 164, disabled = false }: Props) {
   const t = useT();
-  const radius = size / 2 - 7;
+  const center = size / 2;
+  const outerTickR = center - 3;
+  const radius = center - 15;
   const circumference = 2 * Math.PI * radius;
   const dash = circumference * timer.progress;
+  const activeTicks = Math.round(timer.progress * TICK_COUNT);
+
+  // 游标光点坐标（从 12 点钟方向顺时针扫过）
+  const angleRad = -Math.PI / 2 + timer.progress * Math.PI * 2;
+  const orbX = center + radius * Math.cos(angleRad);
+  const orbY = center + radius * Math.sin(angleRad);
+
+  const ringStroke =
+    timer.status === "finished"
+      ? "var(--tier-high)"
+      : timer.status === "running" && timer.remainingMs <= 10_000
+        ? "var(--accent-gradient-end)"
+        : "var(--pulse)";
 
   const statusLabel =
     timer.status === "running"
@@ -34,31 +51,61 @@ export function PomodoroRing({ timer, label, size = 148, disabled = false }: Pro
           : label;
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} className="-rotate-90">
-          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--track)" strokeWidth={5} />
+    <div className="flex flex-col items-center gap-3.5">
+      <div
+        className="ap-dial relative"
+        data-running={timer.status === "running" ? "true" : undefined}
+        style={{ width: size, height: size }}
+      >
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+          {/* 外圈 60 精密表盘刻度 */}
+          {Array.from({ length: TICK_COUNT }, (_, idx) => {
+            const a = -Math.PI / 2 + (idx / TICK_COUNT) * Math.PI * 2;
+            const isMajor = idx % 5 === 0;
+            const inner = outerTickR - (isMajor ? 6 : 3.2);
+            const lit = idx < activeTicks && timer.progress > 0;
+            return (
+              <line
+                key={idx}
+                x1={center + inner * Math.cos(a)}
+                y1={center + inner * Math.sin(a)}
+                x2={center + outerTickR * Math.cos(a)}
+                y2={center + outerTickR * Math.sin(a)}
+                stroke={lit ? ringStroke : "var(--line-strong)"}
+                strokeOpacity={lit ? 0.92 : isMajor ? 0.55 : 0.28}
+                strokeWidth={isMajor ? 1.5 : 1}
+                strokeLinecap="round"
+              />
+            );
+          })}
+
+          {/* 主进度轨道与弧线 */}
+          <circle cx={center} cy={center} r={radius} fill="none" stroke="var(--track)" strokeWidth={5} />
           <circle
-            cx={size / 2}
-            cy={size / 2}
+            cx={center}
+            cy={center}
             r={radius}
             fill="none"
-            stroke={
-              timer.status === "finished"
-                ? "var(--tier-high)"
-                : timer.status === "running" && timer.remainingMs <= 10_000
-                  ? "var(--accent-gradient-end)"
-                  : "var(--pulse)"
-            }
+            stroke={ringStroke}
             strokeWidth={5}
             strokeLinecap="round"
             strokeDasharray={`${dash} ${circumference}`}
+            transform={`rotate(-90 ${center} ${center})`}
             style={{ transition: "stroke-dasharray 300ms linear" }}
           />
+
+          {/* 前缘游标光点 */}
+          {timer.progress > 0.005 && timer.progress < 0.998 ? (
+            <g className="ap-dial__orb">
+              <circle cx={orbX} cy={orbY} r={7.5} fill={ringStroke} fillOpacity={0.22} />
+              <circle cx={orbX} cy={orbY} r={3.5} fill={ringStroke} />
+            </g>
+          ) : null}
         </svg>
+
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="ap-mono ap-t-xl leading-none font-semibold tracking-tight">
-            {format(timer.remainingMs)}
+          <span className="ap-mono ap-t-xl leading-none font-bold tracking-tight">
+            {formatTimerMs(timer.remainingMs)}
           </span>
           <span className="ap-label mt-1.5">{statusLabel}</span>
         </div>

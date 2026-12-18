@@ -1158,8 +1158,8 @@ select {
   mix-blend-mode: normal;
 }
 
-/* 主题切换：以触发点为圆心的圆形扩散（坐标由 App 写入 --vt-x/--vt-y）。 */
-::view-transition-new(root) {
+/* 主题切换：仅在切主题（data-vt="theme"）时启用圆形扩散，任务排序/打勾保持干净卡片位移。 */
+:root[data-vt="theme"]::view-transition-new(root) {
   animation: ap-theme-reveal 480ms ease-in;
 }
 @keyframes ap-theme-reveal {
@@ -1239,4 +1239,904 @@ select {
   pointer-events: none;
   background: radial-gradient(ellipse 62% 46% at 50% 36%, var(--pulse-soft), transparent 72%);
   animation: ap-breathe 4.8s ease-in-out infinite;
+}
+
+/* =========================================================================
+   桌面宽幅四象限舞台（右侧主舞台展开 2×2 矩阵，移动端退化为舒适单栏）
+   所有颜色均走主题令牌，通过 tests/theme.test.ts 对比度与零硬编码守卫。
+   ========================================================================= */
+.ap-stage[data-mode="board"] {
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 28px 34px;
+  overflow-y: auto;
+}
+.ap-quad-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  min-height: 100%;
+}
+.ap-quad-stage__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ap-quad--stage {
+  flex: 1;
+  gap: 16px;
+  align-content: start;
+}
+.ap-quad--stage .ap-quad__cell {
+  min-height: 248px;
+  padding: 14px 16px;
+  border-style: solid;
+  border-top-width: 2px;
+}
+.ap-quad__cell[data-quad="q1"] {
+  border-top-color: var(--tier-critical);
+}
+.ap-quad__cell[data-quad="q2"] {
+  border-top-color: var(--pulse);
+}
+.ap-quad__cell[data-quad="q3"] {
+  border-top-color: var(--tier-high);
+}
+.ap-quad__cell[data-quad="q4"] {
+  border-top-color: var(--tier-low);
+}
+.ap-quad__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: var(--text);
+}
+.ap-quad__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-faint);
+  flex: none;
+}
+.ap-quad__cell[data-quad="q1"] .ap-quad__dot {
+  background: var(--tier-critical);
+}
+.ap-quad__cell[data-quad="q2"] .ap-quad__dot {
+  background: var(--pulse);
+}
+.ap-quad__cell[data-quad="q3"] .ap-quad__dot {
+  background: var(--tier-high);
+}
+.ap-quad__cell[data-quad="q4"] .ap-quad__dot {
+  background: var(--tier-low);
+}
+@media (max-width: 768px) {
+  .ap-quad {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================================================
+   静谧焦点降噪体系（零硬编码颜色，严格复用双主题令牌）
+   ========================================================================= */
+.ap-brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--pulse);
+  box-shadow: 0 0 0 3px var(--pulse-soft);
+  flex: none;
+  transition: transform 240ms cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 240ms ease;
+}
+.ap-brand-dot[data-beat="true"] {
+  box-shadow: 0 0 10px 2px var(--pulse-beat-glow);
+}
+
+.ap-quick-shell {
+  border-radius: var(--radius-md);
+  transition: background 180ms ease;
+}
+
+.ap-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--btn-bg);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+.ap-stage-pill:hover {
+  border-color: var(--line-strong);
+  background: var(--btn-bg-hover);
+  color: var(--text);
+}
+.ap-stage-pill__sep {
+  color: var(--text-faint);
+}
+
+.ap-stage-hero {
+  padding: 12px 0 4px;
+}
+
+.ap-week--compact {
+  max-width: 240px;
+  height: 48px;
+  gap: 5px;
+}
+
+/* =========================================================================
+   Studio Visual Craft —— Bento 聚光主卡 / 无框元数据 / 轻透圆点分值 / 命令栏
+   全部色值严格使用既有主题令牌与 color-mix()，自动适配深浅双主题并通过 AA 守卫。
+   ========================================================================= */
+
+/* 1. 轻透圆点紧迫度胶囊（取代生硬 100% 实色描边矩形） */
+.ap-score {
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  font-weight: 600;
+}
+.ap-score__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  flex: none;
+}
+
+/* 2. #1 焦点卡片：雕塑感左侧强调光条 + 极柔底色微晕（不再全框亮绿描边） */
+.ap-card {
+  border-radius: 13px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--line) 85%, transparent);
+}
+.ap-card[data-rank="0"] {
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--pulse) 28%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pulse) 5%, var(--card-top)),
+    var(--card-bottom)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--pulse) 18%, transparent),
+    0 14px 36px -26px var(--accent-shadow-far);
+}
+.ap-card[data-rank="0"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--pulse);
+}
+
+/* 3. 去边框化元数据（减少 70% 视觉线条噪声） */
+.ap-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.ap-meta-item[data-tone="today"] {
+  color: var(--pulse);
+}
+.ap-meta-tag {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  opacity: 0.82;
+  white-space: nowrap;
+}
+
+/* 4. 命令栏风格 QuickAdd 与精致键帽 */
+.ap-cmd-row {
+  position: relative;
+}
+.ap-cmd-icon {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  transform: translateY(-50%);
+  color: var(--text-faint);
+  transition: color 160ms ease;
+}
+.ap-cmd-row:focus-within .ap-cmd-icon {
+  color: var(--pulse);
+}
+.ap-cmd-input {
+  padding: 10px 64px 10px 33px;
+  border-radius: 12px;
+  background: var(--field-bg);
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.ap-cmd-input:focus {
+  box-shadow: 0 0 0 3px var(--pulse-soft);
+}
+.ap-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--control-bg);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-faint);
+  letter-spacing: 0.02em;
+}
+.ap-kbd--accent {
+  border-color: color-mix(in srgb, var(--on-accent) 26%, transparent);
+  background: color-mix(in srgb, var(--on-accent) 12%, transparent);
+  color: var(--on-accent);
+}
+.ap-btn--tall {
+  padding: 11px 16px;
+}
+
+/* 5. 右侧 Bento 焦点主舞台 */
+.ap-bento-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: 780px;
+}
+.ap-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 26px 30px 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--pulse) 6%, var(--card-top)) 0%,
+    var(--card-bottom) 60%
+  );
+  box-shadow:
+    inset 0 1px 0 var(--line-strong),
+    0 28px 68px -36px var(--shadow-toast-color);
+  backdrop-filter: blur(14px);
+}
+.ap-spotlight-card--empty {
+  align-items: center;
+  text-align: center;
+  padding: 44px 32px;
+  gap: 12px;
+}
+.ap-empty-orb {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  background: var(--pulse-soft);
+  color: var(--pulse);
+}
+.ap-spotlight-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ap-spotlight-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 32%, transparent);
+  background: var(--pulse-soft);
+  color: var(--pulse);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.ap-spotlight-tag__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--pulse);
+}
+.ap-spotlight-title {
+  font-size: clamp(24px, 2.6vw, 34px);
+  line-height: 1.24;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+.ap-spotlight-card__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* 下层双栏 Bento 辅助底盘 */
+.ap-bento-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.98fr);
+  gap: 16px;
+}
+@media (max-width: 1120px) {
+  .ap-bento-deck {
+    grid-template-columns: 1fr;
+  }
+}
+.ap-bento-tile {
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--card-top), var(--card-bottom));
+  box-shadow: inset 0 1px 0 var(--line);
+  backdrop-filter: blur(12px);
+}
+.ap-upnext-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.ap-upnext-row:hover {
+  background: var(--row-hover);
+  border-color: var(--line);
+}
+.ap-upnext-rank {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  width: 20px;
+  flex: none;
+}
+.ap-week--bento {
+  max-width: none;
+  height: 76px;
+  gap: 8px;
+}
+.ap-week--bento .ap-week__bar {
+  border-radius: 6px 6px 3px 3px;
+}
+
+/* 6. 全屏聚焦模式磨砂玻璃主卡 */
+.ap-focus-card {
+  position: relative;
+  padding: clamp(24px, 4vw, 38px);
+  border: 1px solid var(--line-strong);
+  border-radius: 24px;
+  background: linear-gradient(170deg, var(--card-top), var(--card-bottom));
+  box-shadow:
+    inset 0 1px 0 var(--line-strong),
+    0 32px 80px -36px var(--shadow-toast-color);
+  backdrop-filter: blur(16px);
+}
+
+/* =========================================================================
+   Pass 4 · 多巴胺爽感反馈链 + 终极微光精修（纯令牌，零硬编码色值）
+   ========================================================================= */
+
+/* 1. 0ms 勾选冲击波光环：点下圆圈瞬间向外扩散一圈霓虹涟漪 */
+.ap-check[data-checked="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 2px solid var(--pulse);
+  pointer-events: none;
+  animation: ap-check-ripple 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes ap-check-ripple {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+/* 2. 任务划除停留期的整卡高光扫掠（560ms 爽感闭环） */
+[data-striking="true"] .ap-card {
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--pulse) 45%, var(--line));
+}
+[data-striking="true"] .ap-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    transparent 20%,
+    color-mix(in srgb, var(--pulse) 24%, transparent) 50%,
+    transparent 80%
+  );
+  transform: translateX(-115%);
+  animation: ap-card-sheen 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes ap-card-sheen {
+  to {
+    transform: translateX(125%);
+  }
+}
+
+/* 3. 能量条每次完成脉冲高光 */
+.ap-meter__flash {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent-gradient-end), var(--shimmer), transparent);
+  pointer-events: none;
+  animation: ap-meter-surge 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes ap-meter-surge {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(120%);
+    opacity: 0;
+  }
+}
+
+/* 4. 指尖弹性奖励飘字层 */
+.ap-burst-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ap-burst {
+  position: fixed;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 45%, var(--line-strong));
+  background: var(--toast-bg);
+  backdrop-filter: blur(12px);
+  color: var(--pulse);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow:
+    0 12px 30px -14px var(--shadow-toast-color),
+    0 0 0 1px color-mix(in srgb, var(--pulse) 16%, transparent);
+  animation: ap-burst-float 1060ms cubic-bezier(0.18, 0.9, 0.25, 1) forwards;
+}
+.ap-burst[data-tone="combo"] {
+  border-color: color-mix(in srgb, var(--tier-high) 55%, var(--line-strong));
+  color: var(--tier-high);
+  box-shadow:
+    0 14px 34px -14px var(--shadow-toast-color),
+    0 0 18px -6px color-mix(in srgb, var(--tier-high) 45%, transparent);
+}
+.ap-burst[data-tone="victory"] {
+  padding: 6px 14px;
+  border-color: color-mix(in srgb, var(--pulse) 65%, var(--line-strong));
+  color: var(--pulse);
+  box-shadow:
+    0 16px 40px -14px var(--shadow-toast-color),
+    0 0 24px -6px var(--pulse-beat-glow);
+}
+.ap-burst__text {
+  line-height: 1.25;
+}
+.ap-burst__sub {
+  padding-left: 6px;
+  border-left: 1px solid var(--line-strong);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-dim);
+}
+@keyframes ap-burst-float {
+  0% {
+    transform: translate(-50%, -18%) scale(0.68);
+    opacity: 0;
+  }
+  18% {
+    transform: translate(-50%, -110%) scale(1.06);
+    opacity: 1;
+  }
+  36% {
+    transform: translate(-50%, -128%) scale(1);
+    opacity: 1;
+  }
+  74% {
+    transform: translate(-50%, -162%) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -205%) scale(0.95);
+    opacity: 0;
+  }
+}
+
+/* 5. 微步骤全清一键收割主任务条 */
+.ap-harvest-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 38%, var(--line));
+  background: color-mix(in srgb, var(--pulse) 8%, var(--card-top));
+  animation: ap-reveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 6. 专注倒计时结束凯旋庆祝面板 */
+.ap-victory-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 18px 18px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 42%, var(--line-strong));
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--pulse) 11%, var(--card-top)),
+    var(--card-bottom)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--pulse) 24%, transparent),
+    0 20px 44px -26px var(--accent-shadow-far);
+  animation: ap-victory-in 420ms cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+.ap-victory-panel[data-tone="combo"] {
+  border-color: color-mix(in srgb, var(--tier-high) 45%, var(--line-strong));
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--tier-high) 11%, var(--card-top)),
+    var(--card-bottom)
+  );
+}
+.ap-victory-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 45%, transparent);
+  background: var(--pulse-soft);
+  color: var(--pulse);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.ap-victory-panel[data-tone="combo"] .ap-victory-stamp {
+  border-color: color-mix(in srgb, var(--tier-high) 45%, transparent);
+  background: color-mix(in srgb, var(--tier-high) 14%, transparent);
+  color: var(--tier-high);
+}
+@keyframes ap-victory-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 7. 主焦点卡片背后的柔光微呼吸极光 + 鼠标跟随玻璃高光 */
+.ap-spotlight-card > :not(.ap-spotlight-aura):not(.ap-spotlight-cursor) {
+  position: relative;
+  z-index: 1;
+}
+.ap-spotlight-aura {
+  position: absolute;
+  inset: -30% -18% auto -18%;
+  height: 75%;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    ellipse 58% 60% at 24% 22%,
+    color-mix(in srgb, var(--pulse) 11%, transparent),
+    transparent 70%
+  );
+  animation: ap-aura-drift 7.2s ease-in-out infinite alternate;
+}
+.ap-spotlight-cursor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--pulse) 11%, transparent),
+    transparent 65%
+  );
+}
+@keyframes ap-aura-drift {
+  0% {
+    opacity: 0.6;
+    transform: translate3d(-2%, -2%, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(4%, 3%, 0) scale(1.05);
+  }
+}
+
+/* =========================================================================
+   Pass 5 · Ultra 动量狂热 + 精密表盘 + 声景 + 战报段位 + ⌘K 命令面板（零硬编码色）
+   ========================================================================= */
+
+/* 1. 视口边缘微光冲击波（3连击 / 清台 / 番茄通关） */
+.ap-screen-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  box-shadow: inset 0 0 84px 12px color-mix(in srgb, var(--pulse) 38%, transparent);
+  animation: ap-screen-pulse 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.ap-screen-flash[data-tone="combo"] {
+  box-shadow: inset 0 0 84px 12px color-mix(in srgb, var(--tier-high) 42%, transparent);
+}
+@keyframes ap-screen-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.01);
+  }
+}
+
+/* 2. 主焦点卡片狂热态（FLOW / OVERDRIVE）与 45 分钟连击保鲜燃料条 */
+.ap-spotlight-card[data-fever="flow"] {
+  border-color: color-mix(in srgb, var(--tier-high) 44%, var(--line-strong));
+}
+.ap-spotlight-card[data-fever="overdrive"] {
+  border-color: color-mix(in srgb, var(--tier-high) 55%, var(--pulse));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--tier-high) 30%, transparent),
+    0 24px 66px -28px color-mix(in srgb, var(--tier-high) 36%, var(--accent-shadow-far));
+  animation: ap-overdrive-glow 2.8s ease-in-out infinite alternate;
+}
+@keyframes ap-overdrive-glow {
+  from {
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--tier-high) 24%, transparent),
+      0 20px 56px -30px color-mix(in srgb, var(--tier-high) 28%, var(--accent-shadow-far));
+  }
+  to {
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--pulse) 34%, transparent),
+      0 26px 72px -24px color-mix(in srgb, var(--pulse) 34%, var(--accent-shadow-far));
+  }
+}
+.ap-fever-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 30%, var(--line));
+  background: color-mix(in srgb, var(--pulse) 7%, var(--control-bg));
+  color: var(--pulse);
+}
+.ap-fever-bar[data-tier="flow"],
+.ap-fever-bar[data-tier="overdrive"] {
+  border-color: color-mix(in srgb, var(--tier-high) 42%, var(--line));
+  background: color-mix(in srgb, var(--tier-high) 10%, var(--control-bg));
+  color: var(--tier-high);
+}
+.ap-fever-bar__track {
+  height: 3.5px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+.ap-fever-bar__fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--pulse), var(--accent-gradient-end));
+  transition: width 900ms linear;
+}
+.ap-fever-bar[data-tier="flow"] .ap-fever-bar__fill,
+.ap-fever-bar[data-tier="overdrive"] .ap-fever-bar__fill {
+  background: linear-gradient(90deg, var(--tier-high), var(--pulse));
+}
+
+/* 3. 精密表盘番茄钟光晕 + 专注声景混音托盘 */
+.ap-dial[data-running="true"] svg {
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--pulse) 28%, transparent));
+}
+.ap-dial__orb {
+  transition: opacity 240ms ease;
+}
+.ap-ambience-dock {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--control-bg);
+}
+
+/* 4. 今日战报段位英雄条 + 成就勋章墙 */
+.ap-rank-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--pulse) 32%, var(--line));
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--pulse) 9%, var(--card-top)),
+    var(--card-bottom)
+  );
+}
+.ap-rank-seal {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--pulse);
+  background: var(--pulse-soft);
+  color: var(--pulse);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.ap-rank-hero[data-grade="S+"] .ap-rank-seal,
+.ap-rank-hero[data-grade="S"] .ap-rank-seal {
+  box-shadow: 0 0 22px -6px var(--pulse-beat-glow);
+}
+.ap-medal-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--control-bg);
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  opacity: 0.62;
+  transition: border-color 180ms ease, background 180ms ease, opacity 180ms ease;
+}
+.ap-medal-chip[data-unlocked="true"] {
+  opacity: 1;
+  color: var(--text);
+  font-weight: 600;
+  border-color: color-mix(in srgb, var(--pulse) 40%, var(--line));
+  background: color-mix(in srgb, var(--pulse) 10%, var(--card-top));
+}
+
+/* 5. ⌘K / Ctrl+K 全局闪电命令面板 */
+.ap-palette-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 110px) 14px 20px;
+  pointer-events: none;
+}
+.ap-palette {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 540px;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(175deg, var(--sheet-bg-top), var(--sheet-bg-bottom));
+  box-shadow:
+    inset 0 1px 0 var(--line-strong),
+    0 32px 84px -26px var(--shadow-toast-color);
+  backdrop-filter: blur(20px);
+  animation: ap-victory-in 220ms cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+.ap-palette__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ap-palette__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-md);
+  outline: none;
+}
+.ap-palette__input::placeholder {
+  color: var(--text-faint);
+}
+.ap-palette__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.ap-palette__row[data-selected="true"] {
+  background: var(--pulse-soft);
+  border-color: var(--accent-border-soft);
+}
+
+/* reduce-motion 兜底：彻底抑制冲击波/扫掠/极光/狂热发光动画 */
+[data-reduce-motion="true"] .ap-check[data-checked="true"]::after,
+[data-reduce-motion="true"] [data-striking="true"] .ap-card::after,
+[data-reduce-motion="true"] .ap-meter__flash,
+[data-reduce-motion="true"] .ap-spotlight-aura,
+[data-reduce-motion="true"] .ap-spotlight-card[data-fever="overdrive"],
+[data-reduce-motion="true"] .ap-screen-flash {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ap-check[data-checked="true"]::after,
+  [data-striking="true"] .ap-card::after,
+  .ap-meter__flash,
+  .ap-spotlight-aura,
+  .ap-spotlight-card[data-fever="overdrive"],
+  .ap-screen-flash {
+    animation: none;
+  }
 }

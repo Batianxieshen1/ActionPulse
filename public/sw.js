@@ -11,14 +11,21 @@
  * 注意：public/ 不经过打包器，这里的语法错误 vite build 是发现不了的，
  * 因此 scripts/check-public.mjs 会在构建前做一次真实解析检查。
  */
-const CACHE = "actionpulse-v2";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
+const CACHE = "actionpulse-v3";
+
+/** 按注册作用域拼出子路径安全的资源地址（同时兼容根路径 / 与 GitHub Pages /ActionPulse/）。 */
+function scopedUrl(rel) {
+  const base = self.registration && self.registration.scope ? self.registration.scope : self.location.href;
+  return new URL(rel, base).href;
+}
+
+const SHELL_PATHS = ["./", "index.html", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      .then((cache) => cache.addAll(SHELL_PATHS.map((rel) => scopedUrl(rel))))
       .catch(() => undefined)
       .then(() => self.skipWaiting()),
   );
@@ -51,8 +58,9 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) return;
 
-  // 数据接口与 SSE 事件流绝不走缓存
-  if (url.pathname.startsWith("/api/")) return;
+  // 数据接口与 SSE 事件流绝不走缓存（兼容根路径 /api/ 与子路径 <base>/api/）
+  const basePath = new URL("./", self.registration && self.registration.scope ? self.registration.scope : self.location.href).pathname;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith(basePath + "api/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
@@ -62,7 +70,10 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(() =>
-          caches.match("/index.html").then((cached) => cached ?? new Response("离线且没有缓存", { status: 503 })),
+          caches
+            .match(scopedUrl("index.html"))
+            .then((cached) => cached ?? caches.match(scopedUrl("./")))
+            .then((cached) => cached ?? new Response("离线且没有缓存", { status: 503 })),
         ),
     );
     return;

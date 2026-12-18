@@ -50,4 +50,20 @@ describe("Service Worker 的缓存边界", () => {
   it("非 GET 请求不拦截", () => {
     expect(source).toContain('request.method !== "GET"');
   });
+
+  it("PWA 资源使用子路径兼容写法（兼容 GitHub Pages /ActionPulse/）", () => {
+    expect(source).not.toContain('caches.match("/index.html")');
+    expect(source).toContain("self.registration.scope");
+
+    const manifest = JSON.parse(readFileSync(join(publicDir, "manifest.webmanifest"), "utf8"));
+    expect(manifest.start_url).toBe("./");
+    expect(manifest.scope).toBe("./");
+    for (const icon of manifest.icons) {
+      expect(icon.src.startsWith("/")).toBe(false);
+    }
+
+    const indexHtml = readFileSync(fileURLToPath(new URL("../index.html", import.meta.url)), "utf8");
+    expect(indexHtml).toContain('href="./manifest.webmanifest"');
+    expect(indexHtml).not.toContain("user-scalable=no");
+  });
 });

@@ -10,7 +10,8 @@ export function UrgencyBadge({ score, compact = false }: { score: number; compac
       title={t("score.badgeTitle", { n: score, tier })}
       aria-label={t("score.badge", { n: score })}
     >
-      {score}
+      <span className="ap-score__dot" aria-hidden="true" />
+      <span>{score}</span>
       {compact ? null : <span className="ap-score__unit">{t("score.unit")}</span>}
     </span>
   );

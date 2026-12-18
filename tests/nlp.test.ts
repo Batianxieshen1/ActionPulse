@@ -228,3 +228,21 @@ describe("parseCapture —— #标签（审计差距 3 / A6）", () => {
     expect(r.tags).toEqual(["工作"]);
   });
 });
+
+describe("parseCapture —— 中文标点与自然估时扩展", () => {
+  it("支持中文重要度 !高 / !中 / !低 以及全角 ！＃～ 标点", () => {
+    const r = parseCapture("完成毕设章节 ！高 ＃毕设 ～45m 明天", THU);
+    expect(r.title).toBe("完成毕设章节");
+    expect(r.importance).toBe("high");
+    expect(r.tags).toEqual(["毕设"]);
+    expect(r.estimateMinutes).toBe(45);
+    expect(r.due).toBe("2026-10-09");
+  });
+
+  it("空白分隔的裸时长（如 30m / 20分钟 / 2h）自动识别为估时", () => {
+    const r = parseCapture("整理错题本 30m !中", THU);
+    expect(r.title).toBe("整理错题本");
+    expect(r.estimateMinutes).toBe(30);
+    expect(r.importance).toBe("medium");
+  });
+});

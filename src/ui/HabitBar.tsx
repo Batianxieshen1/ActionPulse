@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, Play, Plus, Target, X } from "lucide-react";
 import { habitsCompletion, isDoneToday, isHabitDueToday, nextUncompletedHabit } from "../domain/habits";
 import type { DailyHabit, HabitSchedule } from "../domain/types";
 import { WEEKDAY_KEYS, habitScheduleLabel, useT } from "../i18n";
 
 interface Props {
+  /** 同行左侧插槽（如 EnergyBar），让能量摘要与习惯入口共享同一条紧凑状态栏。 */
+  leading?: ReactNode;
   habits: DailyHabit[];
   archived: DailyHabit[];
   today: string;
@@ -15,7 +17,7 @@ interface Props {
     scheduleDay?: number | null,
     intervalDays?: number,
   ) => void;
-  onToggle: (habit: DailyHabit) => void;
+  onToggle: (habit: DailyHabit, origin?: { x: number; y: number }) => void;
   onFocusHabit: (habit: DailyHabit) => void;
   onArchive: (id: string) => void;
   onUnarchive: (id: string) => void;
@@ -33,7 +35,7 @@ const COLLAPSE_DELAY_MS = 1500;
  * 视图切换、能量槽、快速输入，手机上一行都不能多占。
  * 跨天归零是派生的（按 today 判断），这里不需要任何重置逻辑。
  */
-export function HabitBar({ habits, archived, today, onAdd, onToggle, onFocusHabit, onArchive, onUnarchive }: Props) {
+export function HabitBar({ leading, habits, archived, today, onAdd, onToggle, onFocusHabit, onArchive, onUnarchive }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -69,68 +71,62 @@ export function HabitBar({ habits, archived, today, onAdd, onToggle, onFocusHabi
     setAdding(false);
   };
 
-  // 没有任何活动习惯时才收成一个"添加"按钮；有周习惯但今天不到期时，
-  // 仍应保留整行（0/0）让用户找得到它。
+  // 没有任何活动习惯时收成紧凑单行：左能量摘要 + 右「+ 习惯」入口
   if (habits.length === 0 && !adding && !open) {
     return (
-      <button
-        type="button"
-        className="ap-btn"
-        data-variant="ghost"
-        style={{ padding: "3px 8px", fontSize: "var(--fs-xs)" }}
-        onClick={() => {
-          setOpen(true);
-          setAdding(true);
-        }}
-      >
-        <Plus size={12} /> {t("habit.add")}
-      </button>
+      <div className="flex items-center justify-between gap-2">
+        {leading ?? <span />}
+        <button
+          type="button"
+          className="ap-btn shrink-0"
+          data-variant="ghost"
+          style={{ padding: "3px 8px", fontSize: "var(--fs-xs)" }}
+          aria-label={t("habit.add")}
+          onClick={() => {
+            setOpen(true);
+            setAdding(true);
+          }}
+        >
+          <Plus size={12} /> {t("habit.row")}
+        </button>
+      </div>
     );
   }
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="ap-btn"
-          data-variant="ghost"
-          style={{ padding: "3px 8px", fontSize: "var(--fs-xs)" }}
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          <span aria-hidden="true">{allDone ? "✅" : "⚡"}</span>
-          {t("habit.row")}
-          <span className="ap-mono text-[var(--text-faint)]">
-            {completion.done}/{completion.total}
-          </span>
-        </button>
-        {allDone ? (
-          <span className="ap-label" style={{ color: "var(--pulse)" }}>
-            {t("habit.allDone")}
-          </span>
-        ) : null}
-        {!open ? (
-          <>
-            {nextHabit ? (
-              <button
-                type="button"
-                className="ap-btn ml-auto min-w-0 max-w-full"
-                data-variant="ghost"
-                style={{ padding: "3px 8px", fontSize: "var(--fs-xs)" }}
-                aria-label={t("habit.startFocus", { title: nextHabit.title })}
-                onClick={() => onFocusHabit(nextHabit)}
-              >
-                <Play size={11} aria-hidden="true" />
-                <span className="truncate">{nextHabit.emoji} {nextHabit.title}</span>
-              </button>
-            ) : null}
-            <span className="ap-meter" style={{ width: 56 }} aria-hidden="true">
-              <span className="ap-meter__fill" style={{ width: `${completion.percent}%` }} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {leading ?? null}
+        <div className="flex items-center gap-1.5">
+          {!open && nextHabit ? (
+            <button
+              type="button"
+              className="ap-btn min-w-0 max-w-[140px]"
+              data-variant="ghost"
+              style={{ padding: "2px 7px", fontSize: "var(--fs-2xs)" }}
+              aria-label={t("habit.startFocus", { title: nextHabit.title })}
+              onClick={() => onFocusHabit(nextHabit)}
+            >
+              <Play size={10} aria-hidden="true" />
+              <span className="truncate">{nextHabit.emoji} {nextHabit.title}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ap-btn shrink-0"
+            data-variant="ghost"
+            style={{ padding: "3px 8px", fontSize: "var(--fs-xs)" }}
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            <span aria-hidden="true">{allDone ? "✅" : "⚡"}</span>
+            {t("habit.row")}
+            <span className="ap-mono text-[var(--text-faint)]">
+              {completion.done}/{completion.total}
             </span>
-          </>
-        ) : null}
+          </button>
+        </div>
       </div>
 
       {open ? (
@@ -172,7 +168,13 @@ export function HabitBar({ habits, archived, today, onAdd, onToggle, onFocusHabi
                   className="flex items-center gap-1.5"
                   aria-pressed={done}
                   aria-label={t(done ? "habit.toggleUndo" : "habit.toggleDone", { title: habit.title })}
-                  onClick={() => onToggle(habit)}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    onToggle(habit, {
+                      x: (rect.left + rect.width / 2) / window.innerWidth,
+                      y: (rect.top + rect.height / 2) / window.innerHeight,
+                    });
+                  }}
                 >
                   <span aria-hidden="true">{habit.emoji}</span>
                   {habit.title}

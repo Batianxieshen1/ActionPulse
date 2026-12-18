@@ -7,6 +7,7 @@ import { defaultState } from "../domain/validation";
 import type { Task } from "../domain/types";
 import { browserStorage, loadState, saveState, type StorageLike } from "../store/persistence";
 import {
+  completedToday,
   dormantTasks,
   energy,
   focusTask,
@@ -15,11 +16,13 @@ import {
   reducer,
   type Action,
 } from "../store/taskStore";
-import { playChime, playSoftReset, playTick, unlockAudio } from "../feedback/chime";
-import { celebrateAllClear, celebrateCombo, celebrateSmall } from "../feedback/confetti";
+import { pickCompletionBurst, type BurstTone } from "../domain/milestones";
+import { playAddPop, playChime, playSoftReset, playTick, playVictoryFanfare, unlockAudio } from "../feedback/chime";
+import { celebrateAllClear, celebrateCombo, celebrateSmall, preloadConfetti } from "../feedback/confetti";
 import { vibrate } from "../feedback/haptics";
 import { tr } from "../i18n";
 import { allClearQuote, momentumQuote, restartQuote, startQuote } from "../feedback/quotes";
+import type { RewardBurst } from "../ui/RewardBurstLayer";
 import { useSystemReduceMotion } from "./useReduceMotion";
 import { useToasts } from "./useToasts";
 import { useNow } from "./useNow";
@@ -48,6 +51,10 @@ export interface ActionPulseApi {
   toasts: ReturnType<typeof useToasts>["toasts"];
   dismissToast: (id: string) => void;
   pushToast: (text: string, tone?: "normal" | "hot" | "info") => void;
+  bursts: RewardBurst[];
+  pushBurst: (text: string, origin?: { x: number; y: number }, tone?: BurstTone, sub?: string) => void;
+  screenFlash: { id: number; tone: BurstTone } | null;
+  triggerFlash: (tone?: BurstTone) => void;
   toggleTask: (task: Task, origin?: { x: number; y: number }) => void;
   addHabit: (
     title: string,
@@ -60,7 +67,7 @@ export interface ActionPulseApi {
   completeHabit: (habit: DailyHabit) => void;
   archiveHabit: (id: string) => void;
   unarchiveHabit: (id: string) => void;
-  toggleSubtask: (task: Task, subId: string) => void;
+  toggleSubtask: (task: Task, subId: string, origin?: { x: number; y: number }) => void;
   addTask: (title: string, patch?: Partial<Task>) => void;
   updateTask: (id: string, patch: Partial<Task>) => void;
   removeTask: (id: string) => void;
@@ -83,6 +90,50 @@ export function useActionPulse(): ActionPulseApi {
   const systemReduceMotion = useSystemReduceMotion();
   const { toasts, push, dismiss } = useToasts();
   const [beat, setBeat] = useState(0);
+  const [bursts, setBursts] = useState<RewardBurst[]>([]);
+  const [screenFlash, setScreenFlash] = useState<{ id: number; tone: BurstTone } | null>(null);
+  const burstSeqRef = useRef(0);
+  const burstTimersRef = useRef(new Map<number, number>());
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const timers = burstTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  const triggerFlash = useCallback(
+    (tone: BurstTone = "pulse") => {
+      if (state.settings.reduceMotion || systemReduceMotion) return;
+      const id = ++burstSeqRef.current;
+      setScreenFlash({ id, tone });
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => {
+        setScreenFlash(null);
+        flashTimerRef.current = null;
+      }, 620);
+    },
+    [state.settings.reduceMotion, systemReduceMotion],
+  );
+
+  const pushBurst = useCallback(
+    (text: string, origin?: { x: number; y: number }, tone: BurstTone = "pulse", sub?: string) => {
+      if (state.settings.reduceMotion || systemReduceMotion) return;
+      const id = ++burstSeqRef.current;
+      const x = origin?.x ?? 0.5;
+      const y = origin?.y ?? 0.45;
+      setBursts((current) => [...current.slice(-5), { id, x, y, text, sub, tone }]);
+      const timer = window.setTimeout(() => {
+        setBursts((current) => current.filter((item) => item.id !== id));
+        burstTimersRef.current.delete(id);
+      }, 1150);
+      burstTimersRef.current.set(id, timer);
+    },
+    [state.settings.reduceMotion, systemReduceMotion],
+  );
 
   // 持久化。失败（配额满/隐私模式）只提示一次，写入恢复后重置——否则每次
   // 状态变化都会刷一条 toast。降级本身是刻意设计（内存可用），缺的只是声音（审计 Bug 4）。
@@ -100,8 +151,9 @@ export function useActionPulse(): ActionPulseApi {
   const reduceMotion = state.settings.reduceMotion || systemReduceMotion;
   const settings = state.settings;
 
-  // 首次用户手势时解锁 Web Audio（iOS 要求）。
+  // 首次用户手势时解锁 Web Audio（iOS 要求），并空闲预热礼花模块实现零延迟绽放。
   useEffect(() => {
+    preloadConfetti();
     const unlock = () => unlockAudio();
     window.addEventListener("pointerdown", unlock, { once: true });
     window.addEventListener("keydown", unlock, { once: true });
@@ -128,20 +180,38 @@ export function useActionPulse(): ActionPulseApi {
         { combo: state.stats.combo, lastCompletionAt: state.stats.lastCompletionAt },
         now,
       ).combo;
-      const remaining = pendingTasks(state, Date.now()).filter((candidate) => candidate.id !== task.id).length;
+      const remaining = pendingTasks(state, now).filter((candidate) => candidate.id !== task.id).length;
+      const completedTodayBefore = completedToday(state, today).length;
+      const spec = pickCompletionBurst({ combo, remainingPending: remaining, completedTodayBefore });
 
       dispatch({ type: "task/toggle", id: task.id, now });
       bounce();
 
-      if (settings.soundEnabled) playChime(settings.soundVolume, combo);
-      if (settings.vibrationEnabled) vibrate(combo >= 3 ? "combo" : "complete");
-      if (settings.confettiEnabled && !reduceMotion) {
-        void (combo >= 3 ? celebrateCombo(origin) : celebrateSmall(origin));
+      if (settings.soundEnabled) {
+        if (spec.kind === "all_clear") playVictoryFanfare(settings.soundVolume);
+        else playChime(settings.soundVolume, combo);
       }
+      if (settings.vibrationEnabled) vibrate(combo >= 3 || spec.kind === "all_clear" ? "combo" : "complete");
+      if (settings.confettiEnabled && !reduceMotion) {
+        if (remaining === 0) void celebrateAllClear();
+        else void (combo >= 3 ? celebrateCombo(origin) : celebrateSmall(origin));
+      }
+
+      if (spec.kind === "all_clear") {
+        pushBurst(`🏆 ${tr("reward.allClear")}`, origin, "victory", combo >= 2 ? tr("reward.combo", { n: combo }) : "+1 ⚡");
+        triggerFlash("victory");
+      } else if (spec.kind === "combo") {
+        pushBurst(`🔥 ${tr("reward.combo", { n: combo })}`, origin, "combo", "+1 ⚡");
+        if (combo >= 3) triggerFlash("combo");
+      } else if (spec.kind === "first_spark") {
+        pushBurst("+1 ⚡", origin, "pulse", tr("reward.firstSpark"));
+      } else {
+        pushBurst("+1 ⚡", origin, "pulse");
+      }
+
       if (settings.encourageEnabled) {
         if (remaining === 0) {
           push(allClearQuote(now), "hot");
-          if (settings.confettiEnabled && !reduceMotion) void celebrateAllClear();
         } else if (combo >= 2) {
           push(momentumQuote(combo, now), "hot");
         } else {
@@ -149,7 +219,7 @@ export function useActionPulse(): ActionPulseApi {
         }
       }
     },
-    [state, dispatch, settings, reduceMotion, bounce, push],
+    [state, today, dispatch, settings, reduceMotion, bounce, push, pushBurst, triggerFlash],
   );
 
   const addHabit = useCallback(
@@ -193,15 +263,20 @@ export function useActionPulse(): ActionPulseApi {
       }
 
       bounce();
-      if (settings.soundEnabled) playChime(settings.soundVolume, 1);
+      if (settings.soundEnabled) {
+        if (remaining === 0) playVictoryFanfare(settings.soundVolume);
+        else playChime(settings.soundVolume, 1);
+      }
       if (settings.vibrationEnabled) vibrate("tick");
       if (settings.confettiEnabled && !reduceMotion) void celebrateSmall(origin);
+      pushBurst(remaining === 0 ? `✨ ${tr("habit.allDone")}` : `${habit.emoji} +1`, origin, remaining === 0 ? "victory" : "pulse");
+      if (remaining === 0) triggerFlash("victory");
       if (settings.encourageEnabled) {
         if (remaining === 0) push(allClearQuote(now), "hot");
         else push(startQuote(now), "normal");
       }
     },
-    [state.habits, dispatch, settings, reduceMotion, bounce, push],
+    [state.habits, dispatch, settings, reduceMotion, bounce, push, pushBurst, triggerFlash],
   );
 
   const completeHabit = useCallback(
@@ -216,19 +291,24 @@ export function useActionPulse(): ActionPulseApi {
       ).length;
       dispatch({ type: "habit/complete", id: currentHabit.id, now });
       bounce();
-      if (settings.soundEnabled) playChime(settings.soundVolume, 1);
+      if (settings.soundEnabled) {
+        if (remaining === 0) playVictoryFanfare(settings.soundVolume);
+        else playChime(settings.soundVolume, 1);
+      }
       if (settings.vibrationEnabled) vibrate("tick");
       if (settings.confettiEnabled && !reduceMotion) void celebrateSmall();
+      pushBurst(remaining === 0 ? `✨ ${tr("habit.allDone")}` : `${currentHabit.emoji} +1`, { x: 0.5, y: 0.42 }, remaining === 0 ? "victory" : "pulse");
+      if (remaining === 0) triggerFlash("victory");
       if (settings.encourageEnabled) {
         if (remaining === 0) push(allClearQuote(now), "hot");
         else push(startQuote(now), "normal");
       }
     },
-    [state.habits, dispatch, settings, reduceMotion, bounce, push],
+    [state.habits, dispatch, settings, reduceMotion, bounce, push, pushBurst, triggerFlash],
   );
 
   const toggleSubtask = useCallback(
-    (task: Task, subId: string) => {
+    (task: Task, subId: string, origin?: { x: number; y: number }) => {
       const sub = task.subtasks.find((entry) => entry.id === subId);
       if (!sub) return;
       const now = Date.now();
@@ -237,15 +317,17 @@ export function useActionPulse(): ActionPulseApi {
       bounce();
       if (settings.soundEnabled) playTick(settings.soundVolume);
       if (settings.vibrationEnabled) vibrate("tick");
+      pushBurst(tr("reward.stepDone"), origin, "pulse");
     },
-    [dispatch, settings, bounce],
+    [dispatch, settings, bounce, pushBurst],
   );
 
   const addTask = useCallback(
     (title: string, patch?: Partial<Task>) => {
       dispatch({ type: "task/add", title, now: Date.now(), patch });
+      if (settings.soundEnabled) playAddPop(settings.soundVolume);
     },
-    [dispatch],
+    [dispatch, settings.soundEnabled, settings.soundVolume],
   );
 
   const updateTask = useCallback((id: string, patch: Partial<Task>) => {
@@ -271,6 +353,10 @@ export function useActionPulse(): ActionPulseApi {
     today,
     dispatch,
     beat,
+    bursts,
+    pushBurst,
+    screenFlash,
+    triggerFlash,
     toasts,
     dismissToast: dismiss,
     pushToast: push,

@@ -32,11 +32,14 @@ export interface ParsedCapture {
 const IMPORTANCE_MARKER: Record<string, Importance> = {
   high: "high",
   h: "high",
+  高: "high",
   med: "medium",
   medium: "medium",
   m: "medium",
+  中: "medium",
   low: "low",
   l: "low",
+  低: "low",
 };
 
 const WEEKDAY_INDEX: Record<string, number> = {
@@ -53,17 +56,17 @@ const WEEKDAY_INDEX: Record<string, number> = {
 export const MIN_ESTIMATE_MINUTES = 1;
 export const MAX_ESTIMATE_MINUTES = 600;
 
-const IMPORTANCE_TOKEN = /^!([a-z]+)$/i;
-const ESTIMATE_TOKEN = /^~(\d+)(分钟|小时|m|h)$/i;
+const IMPORTANCE_TOKEN = /^[!！]([a-z]+|[高中低])$/i;
+const ESTIMATE_TOKEN = /^[~～]?(\d+)(分钟|小时|m|h)$/i;
 const DATE_TOKEN = /^(今天|明天|后天|周[一二三四五六日天])$/;
-/** #标签：中文/字母/数字/下划线/连字符，1~12 字（与 sanitizeTags 的 MAX_TAG_LENGTH 对齐）。 */
-const TAG_TOKEN = /^#([\u4e00-\u9fffA-Za-z0-9_-]{1,12})$/u;
+/** #标签：中文/字母/数字/下划线/连字符，1~12 字（与 sanitizeTags 的 MAX_TAG_LENGTH 对齐），兼容中文全角 ＃。 */
+const TAG_TOKEN = /^[#＃]([\u4e00-\u9fffA-Za-z0-9_-]{1,12})$/u;
 const TAG_CHARS = "[\\u4e00-\\u9fffA-Za-z0-9_-]";
-const GLUED_TAG = new RegExp(`#(${TAG_CHARS}{1,12})$`, "u");
+const GLUED_TAG = new RegExp(`[#＃](${TAG_CHARS}{1,12})$`, "u");
 
 const GLUED_DATE = /(今天|明天|后天|周[一二三四五六日天])$/;
-const GLUED_ESTIMATE = /~(\d+)(分钟|小时|m|h)$/i;
-const GLUED_IMPORTANCE = /!([a-z]+)$/i;
+const GLUED_ESTIMATE = /[~～](\d+)(分钟|小时|m|h)$/i;
+const GLUED_IMPORTANCE = /[!！]([a-z]+|[高中低])$/i;
 
 function addTag(parsed: ParsedCapture, tag: string): void {
   const seen = new Set(parsed.tags ?? []);
